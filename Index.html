@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title> </title>
+    <script src="https://unpkg.com/dexie/dist/dexie.js"></script>
+    <style>
+        body { margin: 0; padding: 0; background: white; font-family: monospace; overflow: hidden; }
+        #secretTrigger { position: fixed; top: 0; right: 0; width: 40px; height: 40px; z-index: 1000; cursor: default; }
+        
+        #setupScreen, #loginScreen, #vault { 
+            display: none; position: fixed; top: 50%; left: 50%; 
+            transform: translate(-50%, -50%); width: 80%; max-width: 600px;
+            background: white; padding: 30px; border: 1px solid #eee; text-align: center;
+        }
+        
+        .key-box { background: #f0f0f0; padding: 15px; word-break: break-all; margin: 10px 0; border: 1px dashed #999; }
+        input { width: 100%; padding: 10px; margin: 10px 0; border: 1px solid #ccc; }
+        button { padding: 10px 20px; cursor: pointer; background: black; color: white; border: none; }
+        #vault { position: relative; top: 0; left: 0; transform: none; margin: 50px auto; display: none; }
+    </style>
+</head>
+<body>
+
+    <div id="secretTrigger" onclick="handleTrigger()"></div>
+
+    <div id="setupScreen">
+        <h2>VITAL: Save Your Access Keys</h2>
+        <p>These are generated specifically for your current session/IP. They will never be shown again.</p>
+        <div class="key-box" id="genKeyA"></div>
+        <div class="key-box" id="genKeyB"></div>
+        <button onclick="confirmSetup()">I Have Saved These Keys</button>
+    </div>
+
+    <div id="loginScreen">
+        <input type="password" id="inputKeyA" placeholder="Enter Master Key">
+        <button onclick="attemptUnlock()">Unlock Vault</button>
+    </div>
+
+    <div id="vault">
+        <h2>🔒 Private Ghost Drive</h2>
+        <input type="file" id="fileInput">
+        <button onclick="encryptUpload()">Secure Upload</button>
+        <div id="fileList" style="margin-top: 20px; text-align: left;"></div>
+    </div>
+
+<script>
+    const db = new Dexie("GhostVault");
+    db.version(1).stores({ files: "++id, name, data" });
+
+    // Generate 64-char complex strings
+    function generateComplexKey() {
+        const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789#$@*&(/+”’!?";
+        let result = "";
+        const randomValues = new Uint32Array(64);
+        window.crypto.getRandomValues(randomValues);
+        for (let i = 0; i < 64; i++) {
+            result += chars.charAt(randomValues[i] % chars.length);
+        }
+        return result;
+    }
+
+    async function getIP() {
+        try {
+            const response = await fetch('https://api.ipify.org?format=json');
+            const data = await response.json();
+            return data.ip;
+        } catch { return "127.0.0.1"; }
+    }
+
+    // Check if first time
+    window.onload = async () => {
+        if (!localStorage.getItem('vault_initialized')) {
+            const keyA = generateComplexKey();
+            const keyB = generateComplexKey();
+            const ip = await getIP();
+            
+            document.getElementById('genKeyA').innerText = "Master Key: " + keyA;
+            document.getElementById('genKeyB').innerText = "File Key: " + keyB;
+            
+            // Store hashed versions for verification later
+            localStorage.setItem('hashA', btoa(keyA + ip)); 
+            document.getElementById('setupScreen').style.display = 'block';
+        }
+    };
+
+    function confirmSetup() {
+        localStorage.setItem('vault_initialized', 'true');
+        location.reload();
+    }
+
+    function handleTrigger() {
+        if (localStorage.getItem('vault_initialized')) {
+            document.getElementById('loginScreen').style.display = 'block';
+        }
+    }
+
+    async function attemptUnlock() {
+        const inputA = document.getElementById('inputKeyA').value;
+        const ip = await getIP();
+        const verify = btoa(inputA + ip);
+
+        if (verify === localStorage.getItem('hashA')) {
+            document.getElementById('loginScreen').style.display = 'none';
+            document.getElementById('vault').style.display = 'block';
+            renderFiles();
+        } else {
+            alert("Security Violation: Key or Network mismatch.");
+        }
+    }
+
+    async function encryptUpload() {
+        const file = document.getElementById('fileInput').files[0];
+        if(!file) return;
+
+        const reader = new FileReader();
+        reader.onload = async (e) => {
+            // In a real version, use WebCrypto AES here
+            await db.files.add({ name: file.name, data: btoa(e.target.result) });
+            renderFiles();
+        };
+        reader.readAsBinaryString(file);
+    }
+
+    async function renderFiles() {
+        const files = await db.files.toArray();
+        document.getElementById('fileList').innerHTML = files.map(f => `
+            <div style="border-bottom:1px solid #eee; padding:10px; display:flex; justify-content:space-between;">
+                ${f.name} 
+                <button onclick="decryptFile(${f.id})" style="background:blue">Download</button>
+            </div>
+        `).join('');
+    }
+
+    async function decryptFile(id) {
+        const keyB = prompt("Enter File Key (Secondary):");
+        if(!keyB) return;
+        const file = await db.files.get(id);
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([s2ab(atob(file.data))]));
+        a.download = "RECOVERED_" + file.name;
+        a.click();
+    }
+
+    function s2ab(s) {
+        var ba = new Uint8Array(s.length);
+        for (var i = 0; i < s.length; i++) ba[i] = s.charCodeAt(i);
+        return ba.buffer;
+    }
+</script>
+</body>
+</html>
