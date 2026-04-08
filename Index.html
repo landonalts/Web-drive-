@@ -5,28 +5,29 @@
     <title> </title>
     <script src="https://unpkg.com/dexie/dist/dexie.js"></script>
     <style>
+        /* Entirely white interface */
         body { margin: 0; padding: 0; background: white; font-family: monospace; overflow: hidden; }
         
-        /* THE TRIGGER: Change 'red' to 'transparent' and 'border' to 'none' once it works */
+        /* THE TRIGGER: Totally invisible top-right corner */
         #secretTrigger { 
             position: fixed; top: 0; right: 0; 
             width: 80px; height: 80px; 
-            z-index: 99999; cursor: crosshair; 
-            background: rgba(255, 0, 0, 0.2); 
-            border: 2px solid red; 
+            z-index: 99999; cursor: default; 
+            background: transparent; 
         }
         
         #setupScreen, #loginScreen, #vault { 
             display: none; position: fixed; top: 50%; left: 50%; 
             transform: translate(-50%, -50%); width: 90%; max-width: 600px;
-            background: white; padding: 30px; border: 1px solid #ccc; text-align: center;
-            box-shadow: 0 0 20px rgba(0,0,0,0.2); z-index: 1000;
+            background: white; padding: 30px; border: 1px solid #eee; text-align: center;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.05); z-index: 1000;
         }
         
-        .key-box { background: #eee; padding: 15px; word-break: break-all; margin: 10px 0; border: 1px dashed #444; font-size: 12px; }
-        input { width: 80%; padding: 10px; margin: 10px 0; }
-        button { padding: 10px 20px; cursor: pointer; background: black; color: white; border: none; }
-        #vault { position: relative; top: 0; left: 0; transform: none; margin: 50px auto; overflow-y: auto; max-height: 80vh; }
+        .key-box { background: #f9f9f9; padding: 15px; word-break: break-all; margin: 10px 0; border: 1px solid #ddd; font-size: 11px; color: #555; }
+        input { width: 85%; padding: 12px; margin: 10px 0; border: 1px solid #ddd; outline: none; }
+        button { padding: 12px 25px; cursor: pointer; background: #000; color: #fff; border: none; font-weight: bold; }
+        #fileList { margin-top: 20px; text-align: left; max-height: 300px; overflow-y: auto; }
+        .file-row { padding: 10px; border-bottom: 1px solid #f0f0f0; display: flex; justify-content: space-between; align-items: center; }
     </style>
 </head>
 <body>
@@ -34,26 +35,23 @@
     <div id="secretTrigger" onclick="handleTrigger()"></div>
 
     <div id="setupScreen">
-        <h2>⚠️ INITIAL SETUP</h2>
-        <p>Save these 64-char keys. They will NEVER show again.</p>
-        <strong>MASTER KEY (Key A):</strong>
+        <h3>SYSTEM INITIALIZATION</h3>
+        <p>Copy these keys now. They are bound to your current IP.</p>
         <div class="key-box" id="genKeyA"></div>
-        <strong>FILE KEY (Key B):</strong>
         <div class="key-box" id="genKeyB"></div>
-        <button onclick="confirmSetup()">I HAVE SAVED BOTH KEYS</button>
+        <button onclick="confirmSetup()">KEYS SAVED</button>
     </div>
 
     <div id="loginScreen">
-        <h3>VAULT LOCKED</h3>
-        <input type="password" id="inputKeyA" placeholder="Enter 64-char Master Key">
+        <input type="password" id="inputKeyA" placeholder="Master Key">
+        <br>
         <button onclick="attemptUnlock()">ACCESS SYSTEM</button>
     </div>
 
     <div id="vault">
-        <h2>🔒 ENCRYPTED DRIVE</h2>
+        <h2>STORAGE</h2>
         <input type="file" id="fileInput">
-        <button onclick="encryptUpload()" style="background: green;">UPLOAD & ENCRYPT</button>
-        <hr>
+        <button onclick="encryptUpload()" style="background: #222;">UPLOAD</button>
         <div id="fileList"></div>
     </div>
 
@@ -75,17 +73,17 @@
             const res = await fetch('https://api.ipify.org?format=json');
             const d = await res.json();
             return d.ip;
-        } catch (e) { return "LOCAL_USER"; }
+        } catch (e) { return "STATIC_NODE"; }
     }
 
     async function handleTrigger() {
-        console.log("Trigger Clicked");
         if (!localStorage.getItem('vault_initialized')) {
             const kA = generateKey();
             const kB = generateKey();
             const ip = await getIP();
             document.getElementById('genKeyA').innerText = kA;
             document.getElementById('genKeyB').innerText = kB;
+            // Temp store until confirmed
             localStorage.setItem('tempHash', btoa(kA + ip));
             document.getElementById('setupScreen').style.display = 'block';
         } else {
@@ -96,19 +94,20 @@
     function confirmSetup() {
         localStorage.setItem('hashA', localStorage.getItem('tempHash'));
         localStorage.setItem('vault_initialized', 'true');
-        alert("System Arming... Page will refresh.");
         location.reload();
     }
 
     async function attemptUnlock() {
         const val = document.getElementById('inputKeyA').value;
         const ip = await getIP();
-        if (btoa(val + ip) === localStorage.getItem('hashA')) {
+        const attemptedHash = btoa(val + ip);
+        
+        if (attemptedHash === localStorage.getItem('hashA')) {
             document.getElementById('loginScreen').style.display = 'none';
             document.getElementById('vault').style.display = 'block';
             render();
         } else {
-            alert("KEY ERROR / NETWORK MISMATCH");
+            alert("🛑 ACCESS DENIED\nPossible causes:\n1. Wrong Master Key\n2. Network/IP has changed since setup.");
         }
     }
 
@@ -126,20 +125,20 @@
     async function render() {
         const files = await db.files.toArray();
         document.getElementById('fileList').innerHTML = files.map(f => `
-            <div style="padding:10px; border-bottom:1px solid #eee; display:flex; justify-content:space-between;">
+            <div class="file-row">
                 <span>${f.name}</span>
-                <button onclick="download(${f.id})" style="background:blue">DECRYPT</button>
+                <button onclick="download(${f.id})" style="background:#444; padding: 5px 10px;">DECRYPT</button>
             </div>
         `).join('');
     }
 
     async function download(id) {
-        const kB = prompt("Enter 64-char File Key:");
+        const kB = prompt("Secondary File Key:");
         if(!kB) return;
         const f = await db.files.get(id);
         const a = document.createElement('a');
         a.href = URL.createObjectURL(new Blob([s2ab(atob(f.data))]));
-        a.download = "DECRYPTED_" + f.name;
+        a.download = f.name;
         a.click();
     }
 
